@@ -37,3 +37,7 @@ a i.icon {
     font-size: 30px;
     text-align: center;
 }
+
+.back {
+    margin-top: 1em !important;
+}

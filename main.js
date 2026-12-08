@@ -9,7 +9,10 @@ var SpeechRecognition = window.mozSpeechRecognition     ||
 
 // current color
 var current
-  , lang = "en-US";
+  , lang = "en-US"
+  , speech = null
+  , active = false
+  , possible = [];
 
 $(".select-language").dropdown({
     onChange: function (value) {
@@ -22,6 +25,14 @@ $(".start").on("click", function () {
     $(".hide-after-start").fadeOut(function () {
         $(".show-after-start").fadeIn();
 
+        // reset the game
+        possible = colors.slice();
+        current = null;
+        loading = false;
+        active = true;
+        $(".info").text(messages[3][lang]);
+        $(".color-panel").html("").css("background", "");
+
         // new instance
         speech = new SpeechRecognition();
         speech.lang = lang;
@@ -30,6 +41,30 @@ $(".start").on("click", function () {
         startSpeechRecognition();
     });
 });
+
+/*
+ *  Go back to the language selection
+ *
+ * */
+$(".back").on("click", function () {
+    stopSpeechRecognition();
+    $(".show-after-start").fadeOut(function () {
+        $(".hide-after-start").fadeIn();
+    });
+});
+
+/*
+ *  Stop the speech recognition
+ *
+ * */
+function stopSpeechRecognition() {
+    active = false;
+    if (speech) {
+        speech.onend = null;
+        speech.abort();
+        speech = null;
+    }
+}
 
 /*
  *  Start the speech recognition
@@ -44,37 +79,49 @@ function startSpeechRecognition() {
     // on start handler
     speech.onstart = function() {
 
-        // next test
-        nextTest();
+        // the first test (the recognition may be restarted, e.g. on mobile)
+        if (!current) {
+            nextTest();
+        }
     };
-
-    var data = "";
-
-    var timer;
 
     // on result handler
     speech.onresult = function(event) {
 
-        var message = ''
-          , results = event.results;
+        var results = event.results;
 
-        // create the message
+        // check the latest results (both interim and final, since
+        // mobile browsers often deliver final results only)
         for (var i = event.resultIndex; i < results.length; i++) {
-            if (!results[i].isFinal) {
-                message += results[i][0].transcript;
+            if (checkAnswer(results[i][0].transcript)) {
+                break;
             }
         }
+    };
 
-        // check the answer
-        checkAnswer(message);
+    // mobile browsers stop the recognition after each phrase,
+    // so restart it while the game is running
+    speech.onend = function() {
+        if (!active || speech !== this) { return; }
+        try {
+            speech.start();
+        } catch (e) {}
+    };
+
+    // microphone access denied
+    speech.onerror = function(event) {
+        if (event.error === "not-allowed" || event.error === "service-not-allowed") {
+            active = false;
+            $(".info").text(messages[3][lang]);
+        }
     };
 
     // start the speech
     speech.start();
 }
 
-// possible colors
-var possible = [
+// all the colors
+var colors = [
     {
         color: {
             name: {
@@ -134,6 +181,10 @@ var messages = [
     {
         "en-US": "You won! <i class='smile icon'></i> Don't forget to Start the project.",
         "ro-RO": "Ai câștigat! <i class='smile icon'></i>"
+    },
+    {
+        "en-US": "Microphone needed, please allow the microphone access.",
+        "ro-RO": "Este nevoie de microfon, te rog permite accesul la microfon."
     }
 ]
 
@@ -148,12 +199,12 @@ function nextTest () {
     // if no colors, you won
     if (!possible.length) {
         $(".ui.modal .header").html('<i class="smile icon"></i>');
-        $(".ui.modal .content").html(messages[2][speech.lang]);
+        $(".ui.modal .content").html(messages[2][lang]);
         $('.ui.modal').modal("show");
         setTimeout(function () {
             location = "https://github.com/IonicaBizau/Color-Puzzle";
         }, 1000);
-        speech.stop();
+        stopSpeechRecognition();
         return;
     }
 
@@ -167,7 +218,7 @@ function nextTest () {
     possible.splice(i, 1);
 
     // change the backrground
-    $(".color-panel").css("background", current.color.value);
+    $(".color-panel").html("").css("background", current.color.value);
 }
 
 /*
@@ -178,16 +229,29 @@ var loading = false;
 function checkAnswer(guess) {
 
     // trim
-    guess = guess.trim();
+    guess = (guess || "").trim().toUpperCase();
 
     // if loading, try again latter
-    if (!guess || loading || guess.length <= 2) { return; }
+    if (!active || !current || !guess || loading || guess.length <= 2) { return false; }
 
     // use levenstein algorithm to see if the answer is good
-    if (levDist(guess.toUpperCase(), current.color.name[speech.lang]) < 3) {
+    // (check the whole phrase and each word, since mobile browsers
+    // may return phrases like "red red")
+    var expected = current.color.name[lang]
+      , candidates = [guess].concat(guess.split(/\s+/))
+      , correct = false;
+
+    for (var i = 0; i < candidates.length; ++i) {
+        if (candidates[i].length > 2 && levDist(candidates[i], expected) < 3) {
+            correct = true;
+            break;
+        }
+    }
+
+    if (correct) {
 
         // yes, correct
-        $(".info").text(messages[0][speech.lang]);
+        $(".info").text(messages[0][lang]);
         $(".color-panel").html('<i class="smile icon"></i>');
 
         // loading true
@@ -203,15 +267,18 @@ function checkAnswer(guess) {
             loading = false;
 
             // next test
-            nextTest();
+            if (active) {
+                nextTest();
+            }
         }, 500);
     } else {
         // incorrect answer
-        $(".info").text(messages[1][speech.lang]);
+        $(".info").text(messages[1][lang]);
         $(".color-panel").html('<i class="frown icon"></i>');
     }
 
     $(".color-panel i.icon").stop(true).transition('tada');
+    return correct;
 }
 
 /*
